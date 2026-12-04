@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,35 @@ spec.loader.exec_module(monitor)
 
 
 class ObservabilityTests(unittest.TestCase):
+    def test_receipt_tracking_counts_only_ops_confirmations_and_debounces(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            path = home / ".openclaw/workspace-owlswatch/spool/receipt-tracking/ledger.sqlite3"
+            self.assertEqual(monitor.receipt_tracking(home, 5000), {"state": "unavailable"})
+            path.parent.mkdir(parents=True)
+            with sqlite3.connect(path) as db:
+                db.execute("PRAGMA user_version=1")
+                db.execute("CREATE TABLE receipts(received_at INTEGER, status TEXT, confirmed_at INTEGER, expense_id TEXT)")
+                db.executemany("INSERT INTO receipts VALUES(?,?,?,?)", [
+                    (3000, "pending", None, None), (4990, "pending", None, None),
+                    (1000, "confirmed", 1200, "expense-1")])
+            state = monitor.receipt_tracking(home, 5000)
+            self.assertEqual(state, {"state": "available", "overdue": 1, "pending": 2,
+                                    "confirmed": 1, "oldestPendingMinutes": 33})
+            alerts = monitor.receipt_tracking_alerts(state, [])
+            self.assertEqual(len(monitor.transition_alerts([], alerts, 5000)), 1)
+            self.assertEqual(monitor.transition_alerts(alerts, alerts, 5050), [])
+            missing = monitor.receipt_tracking_alerts({"state": "unavailable"}, alerts)
+            self.assertTrue(set(alerts).issubset(missing))
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE receipts SET status='confirmed', confirmed_at=5100, expense_id='expense-2' WHERE received_at=3000")
+            cleared = monitor.receipt_tracking_alerts(monitor.receipt_tracking(home, 5100), alerts)
+            self.assertFalse(cleared)
+            self.assertEqual(monitor.transition_alerts(alerts, cleared, 5100)[0]["state"], "resolved")
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE receipts SET expense_id=NULL WHERE status='confirmed'")
+            self.assertEqual(monitor.receipt_tracking(home, 5200), {"state": "unavailable"})
+
     def test_revisions_and_repeated_business_receipts_count_once(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

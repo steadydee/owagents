@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -590,6 +591,61 @@ def correo_schedule_html(schedule):
             + "Legacy stamps do not verify delivery. Date-scoped digest alerts that age out are marked schedule_window_elapsed, never resolved without a matching receipt. " + html.escape(schedule["evidenceScope"]) + "</p>")
 
 
+def receipt_tracking(home, now):
+    """Summarize locally admitted receipts without reading messages, photos or payment data."""
+    path = home / ".openclaw/workspace-owlswatch/spool/receipt-tracking/ledger.sqlite3"
+    if not schedule_path_safe(path, home) or not path.is_file():
+        return {"state": "unavailable"}
+    try:
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+        try:
+            db.execute("PRAGMA query_only=ON")
+            if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                return {"state": "unavailable"}
+            rows = db.execute("""
+                SELECT status, count(*), min(received_at),
+                       sum(CASE WHEN received_at <= ? THEN 1 ELSE 0 END),
+                       max(CASE WHEN typeof(received_at) != 'integer' OR received_at <= 0 OR received_at > ?
+                                 OR (status='confirmed' AND (confirmed_at IS NULL OR length(coalesce(expense_id,''))=0))
+                                THEN 1 ELSE 0 END)
+                FROM receipts GROUP BY status
+            """, (int(now) - 20 * 60, int(now) + 60)).fetchall()
+        finally:
+            db.close()
+    except (OSError, sqlite3.Error):
+        return {"state": "unavailable"}
+    result = {"state": "available", "pending": 0, "confirmed": 0, "overdue": 0}
+    for status, count, earliest, overdue, invalid in rows:
+        if status not in {"pending", "confirmed"} or invalid:
+            return {"state": "unavailable"}
+        result[status] = count
+        if status == "pending":
+            result.update(overdue=overdue, oldestPendingMinutes=max(0, int((now - earliest) // 60)))
+    return result
+
+
+def receipt_tracking_alerts(tracking, previous):
+    overdue = "owlswatch:cuenta_receipts:overdue"
+    if tracking["state"] != "available":
+        return ["owlswatch:cuenta_receipts:tracking_unavailable"] + ([overdue] if overdue in previous else [])
+    if tracking["overdue"]:
+        return [overdue]
+    if overdue in previous and not tracking["confirmed"]:
+        return [overdue, "owlswatch:cuenta_receipts:tracking_unavailable"]
+    return []
+
+
+def receipt_tracking_html(tracking):
+    if not tracking:
+        return ""
+    if tracking["state"] != "available":
+        message = "Receipt tracking is unavailable."
+    else:
+        message = (f'{tracking["confirmed"]} confirmed by Ops, {tracking["pending"]} awaiting confirmation, '
+                   f'{tracking["overdue"]} waiting at least 20 minutes.')
+    return "<h2>Cuenta receipts since tracking began</h2><p>" + message + "</p>"
+
+
 def html_report(report):
     rows = []
     health_rows = []
@@ -611,7 +667,7 @@ def html_report(report):
 <h1>Agent operations</h1><p>Updated """ + html.escape(report["at"]) + """</p><h2>Active local alerts</h2><pre>""" + html.escape("\n".join(report["activeAlerts"]) or "No active recorded alerts") + """</pre>
 <h2>Availability and unfinished work</h2><table><tr><th>Profile</th><th>Availability</th><th>Task status</th><th>Unresolved evidence</th></tr>""" + "".join(health_rows) + """</table>
 <p>Old channel snapshots are unverified, not a current outage. A recovered service or successful test does not finish an earlier employee request. Task completion and delivery require their own matching evidence.</p>
-""" + correo_schedule_html(report.get("correoSchedule")) + """
+""" + receipt_tracking_html(report.get("receiptTracking")) + correo_schedule_html(report.get("correoSchedule")) + """
 <table><tr><th>Agent</th><th>Completed responses</th><th>Failed runs</th><th>Verified outcomes</th><th>P95 seconds</th><th>Estimated USD / outcome</th></tr>""" + "".join(rows) + """</table>
 <p>Completed responses require observed assistant text from a successful run; this does not prove channel delivery. Older runs lack this observation. Verified outcomes are explicit tool receipts, not final human approval or delivery. Costs require full known-rate coverage. Unknown is not zero. Human review time is not yet recorded. Retained journals may cover less than the requested period.</p>
 <h2>Monitoring HTTP budget</h2><pre>""" + html.escape(json.dumps(report.get("monitorBudget", {"status": "unknown"}), indent=2)) + """</pre><p>This budget limits diagnostics only. Customer work continues when diagnostic permits are exhausted.</p>
@@ -702,6 +758,9 @@ def main():
         if "owlswatch" in selected_profiles:
             report["correoSchedule"] = correo_schedule(Path.home(), now)
             report["activeAlerts"] = sorted(set(report["activeAlerts"] + correo_schedule_alerts(report["correoSchedule"])))
+            report["receiptTracking"] = receipt_tracking(Path.home(), now)
+            report["activeAlerts"] = sorted(set(report["activeAlerts"] + receipt_tracking_alerts(
+                report["receiptTracking"], state.get("activeAlerts", []))))
         events = transition_alerts(state.get("activeAlerts", []), report["activeAlerts"], now, report.get("correoSchedule"))
         history = health.load_json(args.output_dir / "alerts.json", [])
         atomic_json(args.output_dir / "alerts.json", (history + events)[-2000:])
