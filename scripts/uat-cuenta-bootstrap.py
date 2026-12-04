@@ -50,8 +50,14 @@ with tempfile.TemporaryDirectory(prefix="cuenta-bootstrap-uat-") as tmp:
     api.on("before_prompt_build", (event, ctx) => {
       const senderId = process.env.CUENTA_UAT_SCENARIO === "unauthorized" ? "202" : "101";
       return receiptHook(event, { ...ctx, channel: "telegram", messageProvider: "telegram",
-        senderId, channelContext: { sender: { id: senderId } } });
+        sessionKey: "agent:cuenta:telegram:group:-200:topic:2", senderId, channelContext: { sender: { id: senderId } } });
     });''')
+    # Mirror the trusted Telegram fields in the disposable tool-factory context.
+    check = "resolveReceiptSenderAuthorization(trusted, config)"
+    assert plugin.count(check) == 1
+    plugin = plugin.replace(check, 'resolveReceiptSenderAuthorization({ ...trusted, channel: "telegram", '
+                            'sessionKey: "agent:cuenta:telegram:group:-200:topic:2", '
+                            'senderId: process.env.CUENTA_UAT_SCENARIO === "unauthorized" ? "202" : "101" }, config)')
     plugin_path.write_text(plugin)
     (tool_dir / "node_modules").mkdir(exist_ok=True)
     (tool_dir / "node_modules/openclaw").symlink_to(sdk_root, target_is_directory=True)
@@ -63,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix="cuenta-bootstrap-uat-") as tmp:
                                   "timeoutSeconds": 180, "heartbeat": {"every": "0m"}},
                                   uat_agent_format(openclaw, os.environ.get("OPENCLAW_UAT_AGENT_FORMAT"))),
         "gateway": {"mode": "local"},
-        "channels": {"telegram": {"enabled": False, "allowFrom": ["101"], "groupAllowFrom": ["101"]}},
+        "channels": {"telegram": {"enabled": False, "groups": {"-200": {"topics": {"2": {"groupPolicy": "allowlist", "agentId": "cuenta", "allowFrom": ["101"]}}}}}},
         "models": {"providers": {"deepseek": {
             "baseUrl": "https://api.deepseek.com", "api": "openai-completions",
             "apiKey": "${DEEPSEEK_API_KEY}", "models": [{

@@ -50,26 +50,22 @@ export function planCuentaIntake(config, sessions) {
   if (routes.length !== 1) throw new Error("Expected exactly one configured Cuenta Telegram topic.");
   const { groupId, topicId, topic } = routes[0];
   if (!/^-\d+$/.test(groupId) || !/^\d+$/.test(topicId)) throw new Error("Cuenta route IDs must be numeric.");
-  const allowed = [...new Set([...numericIds(telegram.allowFrom), ...numericIds(telegram.groupAllowFrom)])].sort();
-  if (!allowed.length) throw new Error("No verified numeric Telegram senders are configured.");
-  if (numericIds(topic.allowFrom).some((id) => !allowed.includes(id))) {
-    throw new Error("The existing Cuenta topic contains additional sender IDs; review before changing it.");
-  }
+  const allowed = numericIds(topic.allowFrom);
+  if (!allowed.length) throw new Error("Configure verified numeric sender IDs on the Cuenta receipt topic before applying.");
   const sessionKey = `agent:cuenta:telegram:group:${groupId}:topic:${topicId}`;
   const matchingSessions = sessions.filter((item) => item.sessionKey === sessionKey);
   if (matchingSessions.length !== 1 || !matchingSessions[0].entry?.sessionId) {
     throw new Error("Expected one existing Cuenta session for the configured receipt topic.");
   }
   const entry = matchingSessions[0].entry;
-  const configChanged = topic.groupPolicy !== "allowlist" ||
-    JSON.stringify(numericIds(topic.allowFrom).sort()) !== JSON.stringify(allowed);
+  const configChanged = topic.groupPolicy !== "allowlist";
   return {
     groupId, topicId, allowed, sessionKey, sessionId: entry.sessionId,
     configChanged, sessionChanged: entry.queueMode !== "followup",
     summary: {
       topic: "Cuenta receipt topic",
       groupPolicy: { before: topic.groupPolicy ?? "inherited", after: "allowlist" },
-      allowFrom: { beforeCount: topic.allowFrom?.length ?? 0, afterCount: allowed.length, source: "existing numeric profile sender IDs" },
+      allowFrom: { beforeCount: topic.allowFrom?.length ?? 0, afterCount: allowed.length, source: "existing receipt topic sender IDs" },
       queueMode: { before: entry.queueMode ?? "inherited", after: "followup" },
       configChanged,
       sessionChanged: entry.queueMode !== "followup",
@@ -81,7 +77,6 @@ export function applyCuentaTopicPlan(config, plan) {
   const topic = config.channels.telegram.groups[plan.groupId].topics[plan.topicId];
   if (topic.agentId !== "cuenta") throw new Error("Cuenta route changed; create a new plan.");
   topic.groupPolicy = "allowlist";
-  topic.allowFrom = [...plan.allowed];
 }
 
 function installedPackageRoot() {

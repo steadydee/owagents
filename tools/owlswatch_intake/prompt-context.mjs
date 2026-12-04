@@ -23,10 +23,16 @@ export function resolveReceiptSenderAuthorization(ctx, config = {}) {
     return { authorized: false, reason: "conflicting_sender" };
   }
   const telegram = config?.channels?.telegram;
-  const configuredIds = [telegram?.allowFrom, telegram?.groupAllowFrom]
-    .flatMap((entries) => Array.isArray(entries) ? entries : [])
-    .map(numericSenderId)
-    .filter(Boolean);
+  const route = /^agent:cuenta:telegram:group:(-[1-9]\d*):topic:([1-9]\d*)$/.exec(ctx.sessionKey ?? "");
+  const group = route && telegram?.groups?.[route[1]];
+  const topic = group?.topics?.[route?.[2]];
+  if (Object.keys(telegram?.accounts ?? {}).length || !group || group.enabled === false ||
+      topic?.agentId !== "cuenta" || topic.enabled === false || topic.ingest === false ||
+      topic.groupPolicy !== "allowlist" || !Array.isArray(topic.allowFrom)) {
+    return { authorized: false, reason: "unverified_receipt_topic" };
+  }
+  const configuredIds = topic.allowFrom.map(numericSenderId);
+  if (configuredIds.some((id) => id === undefined)) return { authorized: false, reason: "invalid_sender_list" };
   return configuredIds.includes(senderId)
     ? { authorized: true, reason: "configured_sender" }
     : { authorized: false, reason: "sender_not_configured" };

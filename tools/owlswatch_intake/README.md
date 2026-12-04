@@ -9,7 +9,7 @@ generic `read` tool. Other agents receive no receipt instructions. Skill loading
 fails on an incomplete deployment; permissions are not broadened.
 
 Sender verification uses trusted current-run Telegram identity and configured
-numeric sender IDs, never a display name or a previous sender's refusal. The
+numeric sender IDs on that specific receipt topic, for both the prompt and the tools. The
 Receipts topic must also enforce its own sender allowlist before dispatch.
 Use `scripts/configure-cuenta-intake.mjs --config /absolute/openclaw.json` to
 inspect the repair plan; add `--apply` to restrict only that topic to existing

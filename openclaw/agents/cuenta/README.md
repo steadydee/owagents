@@ -48,7 +48,15 @@ Telegram placeholders are configured under `channels.telegram`:
       "enabled": true,
       "botToken": "<TELEGRAM_BOT_TOKEN_FILLED_MANUALLY>",
       "dmPolicy": "allowlist",
-      "allowFrom": ["<dennis_chat_id>", "<adriana_chat_id>"]
+      "groups": {
+        "<group_id>": { "topics": {
+          "<receipts_topic_id>": {
+            "agentId": "cuenta",
+            "groupPolicy": "allowlist",
+            "allowFrom": ["<dennis_sender_id>", "<adriana_sender_id>"]
+          }
+        }}
+      }
     }
   }
 }
