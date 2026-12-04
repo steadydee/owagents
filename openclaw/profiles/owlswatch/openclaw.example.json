@@ -386,8 +386,7 @@
       "botToken": "<telegram-bot-token-runtime-only>",
       "dmPolicy": "allowlist",
       "allowFrom": [
-        "<dennis_chat_id>",
-        "<adriana_chat_id>"
+        "<dennis_chat_id>"
       ],
       "groupPolicy": "allowlist",
       "groups": {
@@ -405,8 +404,8 @@
               "requireMention": false,
               "groupPolicy": "allowlist",
               "allowFrom": [
-                "<dennis_chat_id>",
-                "<adriana_chat_id>"
+                "<dennis_sender_id>",
+                "<adriana_sender_id>"
               ],
               "ingest": true
             },
@@ -434,8 +433,7 @@
         }
       },
       "groupAllowFrom": [
-        "<dennis_chat_id>",
-        "<adriana_chat_id>"
+        "<dennis_chat_id>"
       ]
     }
   },

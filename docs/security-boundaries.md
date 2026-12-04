@@ -46,8 +46,8 @@ This topic gate rejects unauthorized posts before they can start or steer a
 Cuenta run.
 
 For each Cuenta run, the plugin compares the host-provided Telegram sender ID
-with configured numeric sender IDs and supplies that verification result in
-system context. Display names, receipt text, past refusals, and topic membership
+with the exact group/topic from the trusted session key and its numeric sender list.
+Receipt tool factories enforce the same check before making tools available. Display names, receipt text, past refusals, and topic membership
 are not proof of identity. A previous sender's refusal must not carry over to a
 verified sender's next turn. This prompt context supplements the channel gate;
 it is not a replacement for deterministic admission control.

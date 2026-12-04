@@ -6,8 +6,8 @@ import test from "node:test";
 import { createReceiptPromptHook, resolveReceiptSenderAuthorization } from "../prompt-context.mjs";
 
 const workspace = new URL("../../../openclaw/agents/cuenta/", import.meta.url).pathname;
-const config = { channels: { telegram: { allowFrom: ["101"], groupAllowFrom: [202], groupPolicy: "open" } } };
-const currentSender = { agentId: "cuenta", channel: "telegram", senderId: "101" };
+const config = { channels: { telegram: { allowFrom: ["303"], groups: { "-200": { topics: { "2": { agentId: "cuenta", groupPolicy: "allowlist", allowFrom: ["101", 202] } } } } } } };
+const currentSender = { agentId: "cuenta", channel: "telegram", sessionKey: "agent:cuenta:telegram:group:-200:topic:2", senderId: "101" };
 
 test("fresh Cuenta session receives the entire canonical skill without read", () => {
   const hook = createReceiptPromptHook(workspace);
@@ -78,6 +78,10 @@ test("missing or contradictory trusted sender and channel context fail verificat
   for (const ctx of [
     undefined,
     { agentId: "cuenta" },
+    { ...currentSender, sessionKey: undefined },
+    { ...currentSender, sessionKey: "agent:cuenta:telegram:group:-200:topic:3" },
+    { ...currentSender, sessionKey: "agent:cuenta:telegram:group:-999:topic:2" },
+    { ...currentSender, sessionKey: "agent:cuenta:telegram:direct:101" },
     { ...currentSender, senderId: undefined },
     { ...currentSender, channel: undefined },
     { ...currentSender, channel: "slack" },

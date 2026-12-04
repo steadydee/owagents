@@ -5,9 +5,9 @@ import { applyCuentaTopicPlan, planCuentaIntake } from "../../../scripts/configu
 function fixture() {
   return {
     agents: { list: [{ id: "cuenta" }, { id: "correo" }] },
-    channels: { telegram: { allowFrom: [101], groupAllowFrom: ["101", "202"],
+    channels: { telegram: { allowFrom: [101], groupAllowFrom: ["101", "303"],
       groups: { "-200": { groupPolicy: "open", topics: {
-        "2": { agentId: "cuenta", groupPolicy: "open", requireMention: false },
+        "2": { agentId: "cuenta", groupPolicy: "open", requireMention: false, allowFrom: ["101", "202"] },
         "3": { agentId: "correo", groupPolicy: "open" },
       } } },
     } },
@@ -15,7 +15,7 @@ function fixture() {
 }
 const sessions = [{ sessionKey: "agent:cuenta:telegram:group:-200:topic:2", entry: { sessionId: "receipt-session", updatedAt: 100 } }];
 
-test("repair targets only the receipt topic and deduplicates existing numeric senders", () => {
+test("repair targets only the receipt topic and preserves its own sender list", () => {
   const config = fixture();
   const original = structuredClone(config);
   const plan = planCuentaIntake(config, sessions);
@@ -38,14 +38,14 @@ test("ambiguous routes, missing sessions, and wildcard authorization fail closed
   assert.throws(() => planCuentaIntake(multiple, sessions), /exactly one configured Cuenta Telegram topic/);
   assert.throws(() => planCuentaIntake(fixture(), []), /existing Cuenta session/);
   const wildcard = fixture();
-  wildcard.channels.telegram.allowFrom = ["*"];
+  wildcard.channels.telegram.groups["-200"].topics["2"].allowFrom = ["*"];
   assert.throws(() => planCuentaIntake(wildcard, sessions), /verified numeric/);
 });
 
 test("repair refuses to silently remove additional topic senders or infer account scopes", () => {
   const additional = fixture();
-  additional.channels.telegram.groups["-200"].topics["2"].allowFrom = ["303"];
-  assert.throws(() => planCuentaIntake(additional, sessions), /additional sender IDs/);
+  delete additional.channels.telegram.groups["-200"].topics["2"].allowFrom;
+  assert.throws(() => planCuentaIntake(additional, sessions), /Configure verified numeric sender IDs/);
   const accounts = fixture();
   accounts.channels.telegram.accounts = { other: {} };
   assert.throws(() => planCuentaIntake(accounts, sessions), /one Telegram account/);
@@ -60,7 +60,7 @@ test("keyed Cuenta identity repairs the same sender gate without adding retired 
   applyCuentaTopicPlan(config, plan);
   assert.deepEqual(config.agents, identities);
   assert.deepEqual(config.channels.telegram.groups["-200"].topics["2"].allowFrom, ["101", "202"]);
-  config.channels.telegram.allowFrom = ["*"];
+  config.channels.telegram.groups["-200"].topics["2"].allowFrom = ["*"];
   assert.throws(() => planCuentaIntake(config, sessions), /verified numeric/);
 });
 

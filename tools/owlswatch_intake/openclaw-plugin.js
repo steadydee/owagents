@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
-import { createReceiptPromptHook } from "./prompt-context.mjs";
+import { createReceiptPromptHook, resolveReceiptSenderAuthorization } from "./prompt-context.mjs";
 
 const TOOL_DIR = dirname(fileURLToPath(import.meta.url));
 const SERVER = resolve(TOOL_DIR, "server.py");
@@ -88,13 +88,24 @@ export default definePluginEntry({
   register(api) {
     api.on("before_prompt_build", createReceiptPromptHook(BASE_ENV.OWLSWATCH_WORKSPACE, api.config));
     for (const [name, spec] of Object.entries(toolSchemas)) {
-      api.registerTool({
+      const tool = {
         name,
         label: name,
         description: spec.description,
         parameters: spec.parameters,
         execute: async (_toolCallId, rawParams) => callPythonTool(name, rawParams)
-      }, { name });
+      };
+      if (name === "owlswatch_telegram_send_message") {
+        // Cotiza uses this separate destination-pinned notifier.
+        api.registerTool(tool, { name });
+      } else {
+        api.registerTool((ctx) => {
+          const trusted = { agentId: ctx.agentId, sessionKey: ctx.sessionKey,
+            channel: ctx.messageChannel, senderId: ctx.requesterSenderId };
+          const config = ctx.getRuntimeConfig?.() ?? ctx.runtimeConfig ?? api.config;
+          return resolveReceiptSenderAuthorization(trusted, config).authorized ? tool : null;
+        }, { name });
+      }
     }
   }
 });

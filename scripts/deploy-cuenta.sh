@@ -37,10 +37,7 @@ JS
 PLIST="$HOME/Library/LaunchAgents/ai.openclaw.owlswatch.plist"
 if [ -f "$PLIST" ]; then
   cp -p "$PLIST" "$BACKUP/gateway.plist"
-  LOG_DIR="$HOME/.openclaw-owlswatch/logs"
-  mkdir -p "$LOG_DIR"
-  chmod 700 "$LOG_DIR"
-  /usr/libexec/PlistBuddy -c "Set :StandardErrorPath $LOG_DIR/gateway.error.log" "$PLIST"
+  python3 "$ROOT/scripts/configure-cuenta-stderr.py"
 fi
 openclaw --profile owlswatch config validate
 printf '%s\n' "Cuenta deployed: $(git -C "$ROOT" rev-parse HEAD)" "Backup: $BACKUP"
