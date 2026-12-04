@@ -95,3 +95,19 @@ unchanged and does not run this native OpenAI reread.
 
 See `docs/receipt-reliability-design.md` for the durable worker and monitoring
 design; those longer-term components are not installed by this instruction fix.
+
+
+### Receipt delivery tracking
+
+The gateway emits its native `message_received` hook as an asynchronous dispatch observation. Cuenta writes the admission synchronously when its handler starts. Telegram acknowledgment and the ledger write are separate operations. Its private SQLite ledger lives under `spool/receipt-tracking/` in the Cuenta workspace. Each admission records the original message key and attachment count. The hook preserves available original images locally until a matching Ops intake receipt is confirmed. Review the pending row and original Telegram post first when recovering an interrupted intake. For an uncertain Ops submission, check its original idempotency key and retry the same payload only when appropriate.
+
+The native upload result links file hashes to the attachments actually returned by Ops. A confirmed expense requires the same sender, source key, full set of photos, an Ops expense ID and an accepted Ops status. A first-attempt duplicate remains pending for reconciliation. An identical retry after an uncertain first response may close against the existing expense. The ledger retains compact confirmed rows and releases their image copies.
+
+The existing local monitoring report groups admissions waiting at least 20 minutes into one operator incident. Tracking starts at plugin activation and covers receipt dispatches that reach the Telegram plugin. Time spent offline, posts Telegram never delivers, and upstream media rejected before dispatch require checking the original Telegram topic. Where the channel includes a quoted image, the receipt hook consults the active Telegram ingress row for the same source to identify the original post.
+
+#### Recover one overdue receipt
+
+1. On the receiver, open the private database under `$HOME/.openclaw/workspace-owlswatch/spool/receipt-tracking/ledger.sqlite3` read-only. List overdue admissions with `SELECT source_key, datetime(received_at,'unixepoch'), media_count, attempt_payload IS NOT NULL AS attempted FROM receipts WHERE status='pending' AND received_at <= unixepoch()-1200 ORDER BY received_at`. Treat the photo copies and any stored payload as private.
+2. Select the original `telegram-{negative_chat_id}-{message_id}` returned by that query. Check the original message and attachments in the Receipts topic, the matching Ops intake source or idempotency key, and any existing report entry. An album can use the stored `album_key` as its Ops idempotency key. A gateway restart, upload success or Telegram reply is insufficient evidence of acceptance.
+3. For an attempted request, run `node "$HOME/.openclaw/workspace-owlswatch/tools/owlswatch_intake/replay-receipt.mjs" "$source_key"` with that key to inspect replay eligibility offline. After reconciliation, append `--replay` to retry the exact saved payload against the existing Ops intake. Check the returned expense ID and attachment in Ops. A previously reported unexpected duplicate requires comparison against the existing Ops expense and remains pending for the operator.
+4. For an admission with no verified attempt, the numbered files named after the source key under the same private directory are the retained original images. Query `SELECT position,digest FROM evidence WHERE source_key=? ORDER BY position` with that source key. Match SHA-256 hashes to the files. If media is incomplete, consult the original Telegram post or retained Telegram file identifier. Backfill through the authorized Ops intake with that original source and idempotency key, verify the attachment, purchase date, amount and expense ID, and retain the reconciliation evidence. Reposting in Telegram generates a new source key.

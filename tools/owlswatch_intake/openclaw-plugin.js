@@ -2,6 +2,7 @@ import { definePluginEntry } from "openclaw/plugin-sdk/core";
 import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createReceiptTracking } from "./receipt-tracking.mjs";
 import { homedir } from "node:os";
 import { createReceiptPromptHook, resolveReceiptSenderAuthorization } from "./prompt-context.mjs";
 
@@ -69,10 +70,14 @@ function callPythonTool(name, args) {
       stdio: ["pipe", "pipe", "pipe"]
     });
     let out = "";
+    child.on("error", () => resolve(jsonResult({ ok: false, error: { code: "tool_bridge_error", message: "Could not start the receipt tool." } })));
+    child.stdin.on("error", () => {});
+    child.stderr.resume();
     child.stdout.on("data", (chunk) => { out += chunk.toString(); });
-    child.on("close", () => {
+    child.on("close", (code) => {
       try {
-        resolve(jsonResult(JSON.parse(out || "{}")));
+        if (code !== 0 || !out.trim()) throw Error("Receipt tool did not finish");
+        resolve(jsonResult(JSON.parse(out)));
       } catch {
         resolve(jsonResult({ ok: false, error: { code: "tool_bridge_error", message: "Tool bridge returned invalid JSON.", retryable: false } }));
       }
@@ -86,6 +91,14 @@ export default definePluginEntry({
   name: "Owl's Watch Intake Tools",
   description: "Narrow first-class tools for Cuenta receipt intake.",
   register(api) {
+    const tracking = createReceiptTracking(BASE_ENV.OWLSWATCH_WORKSPACE,
+      process.env.OPENCLAW_STATE_DIR || dirname(BASE_ENV.OPENCLAW_CONFIG_PATH));
+    const observe = (label, action) => {
+      try { return action(); }
+      catch { api.logger?.error?.("Cuenta receipt tracking could not persist " + label); }
+    };
+    api.on("gateway_start", () => observe("startup", tracking.initialize));
+    api.on("message_received", (event, ctx) => observe("admission", () => tracking.receive(event, ctx, api.config)));
     api.on("before_prompt_build", createReceiptPromptHook(BASE_ENV.OWLSWATCH_WORKSPACE, api.config));
     for (const [name, spec] of Object.entries(toolSchemas)) {
       const tool = {
@@ -103,7 +116,17 @@ export default definePluginEntry({
           const trusted = { agentId: ctx.agentId, sessionKey: ctx.sessionKey,
             channel: ctx.messageChannel, senderId: ctx.requesterSenderId };
           const config = ctx.getRuntimeConfig?.() ?? ctx.runtimeConfig ?? api.config;
-          return resolveReceiptSenderAuthorization(trusted, config).authorized ? tool : null;
+          if (!resolveReceiptSenderAuthorization(trusted, config).authorized) return null;
+          if (name !== "owlswatch_operations_upload_attachment" && name !== "owlswatch_operations_create_expense_draft") return tool;
+          return { ...tool, execute: async (id, args) => {
+            const creating = name === "owlswatch_operations_create_expense_draft";
+            const attempt = creating && observe("attempt", () => tracking.attempt(args, trusted.senderId, trusted.sessionKey));
+            const response = await tool.execute(id, args);
+            const result = response.details.structuredContent;
+            if (creating) observe("confirmation", () => tracking.confirm(attempt, result));
+            else if (result?.attachments) observe("upload", () => tracking.uploaded(args.local_paths, result.attachments));
+            return response;
+          } };
         }, { name });
       }
     }

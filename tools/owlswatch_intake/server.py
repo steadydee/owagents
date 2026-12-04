@@ -921,7 +921,8 @@ def tool_operations_create_expense_draft(args: dict[str, Any]) -> dict[str, Any]
         try:
             data = http_json(url, payload, headers)
             return {
-                "ok": bool(data.get("ok", True)),
+                "ok": data.get("ok") is True,
+                "duplicate": data.get("duplicate"),
                 "expense_id": data.get("expense_id") or data.get("expenseId") or data.get("id"),
                 "status": data.get("status"),
                 "review_url": data.get("review_url") or data.get("reviewUrl"),
